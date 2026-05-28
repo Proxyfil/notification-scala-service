@@ -8,5 +8,7 @@ lazy val root = project
 
     scalaVersion := scala3Version,
 
+    assembly / assemblyJarName := "app.jar",
+
     libraryDependencies += "org.scalameta" %% "munit" % "1.3.0" % Test
   )

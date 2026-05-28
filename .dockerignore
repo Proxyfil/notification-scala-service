@@ -1,0 +1,13 @@
+.git
+.gitignore
+.github
+.vscode
+.idea
+.metals
+.bloop
+
+target
+project/target
+
+*.log
+*.tmp
