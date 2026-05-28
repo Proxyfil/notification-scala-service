@@ -10,5 +10,9 @@ lazy val root = project
 
     assembly / assemblyJarName := "app.jar",
 
-    libraryDependencies += "org.scalameta" %% "munit" % "1.3.0" % Test
+    libraryDependencies ++= Seq(
+      "org.scalameta" %% "munit" % "1.3.0" % Test,
+      "com.rabbitmq" % "amqp-client" % "5.20.0",
+      "io.github.cdimascio" % "dotenv-java" % "3.2.0"
+    )
   )

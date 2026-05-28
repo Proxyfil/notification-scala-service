@@ -1,8 +1,24 @@
-## sbt project compiled with Scala 3
+## Notification service (RabbitMQ consumer)
 
-### Usage
+This service connects to RabbitMQ, declares a topic exchange and queue, binds the queue with `notification.*`, then logs all received messages.
 
-This is a normal sbt project. You can compile code with `sbt compile`, run it with `sbt run`, and `sbt console` will start a Scala 3 REPL.
+### Configuration
 
-For more information on the sbt-dotty plugin, see the
-[scala3-example-project](https://github.com/scala/scala3-example-project/blob/main/README.md).
+Copy `.env.example` to `.env` and adjust values.
+
+### Run
+
+- `sbt run`
+
+### Environment variables
+
+- `RABBITMQ_HOST` (default: `localhost`)
+- `RABBITMQ_PORT` (default: `5672`)
+- `RABBITMQ_USERNAME` (default: `guest`)
+- `RABBITMQ_PASSWORD` (default: `guest`)
+- `RABBITMQ_VHOST` (default: `/`)
+- `RABBITMQ_EXCHANGE` (default: `notifications`)
+- `RABBITMQ_QUEUE` (default: `notification-service`)
+- `RABBITMQ_BINDING_KEY` (default: `notification.*`)
+- `RABBITMQ_DURABLE_QUEUE` (default: `true`)
+- `RABBITMQ_AUTO_ACK` (default: `true`)
