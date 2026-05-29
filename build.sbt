@@ -13,6 +13,7 @@ lazy val root = project
     libraryDependencies ++= Seq(
       "org.scalameta" %% "munit" % "1.3.0" % Test,
       "com.rabbitmq" % "amqp-client" % "5.20.0",
-      "io.github.cdimascio" % "dotenv-java" % "3.2.0"
+      "io.github.cdimascio" % "dotenv-java" % "3.2.0",
+      "com.sun.mail" % "javax.mail" % "1.6.2"
     )
   )

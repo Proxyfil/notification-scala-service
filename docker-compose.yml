@@ -8,6 +8,8 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     environment:
       RABBITMQ_HOST: ${RABBITMQ_HOST:-rabbitmq}
       RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
@@ -19,6 +21,9 @@ services:
       RABBITMQ_BINDING_KEY: ${RABBITMQ_BINDING_KEY:-notification.*}
       RABBITMQ_DURABLE_QUEUE: ${RABBITMQ_DURABLE_QUEUE:-true}
       RABBITMQ_AUTO_ACK: ${RABBITMQ_AUTO_ACK:-true}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM: ${SMTP_FROM:-notifications@example.com}
     restart: unless-stopped
 
   rabbitmq:
@@ -36,4 +41,12 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit
+    container_name: notification-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
     restart: unless-stopped
