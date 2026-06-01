@@ -1,9 +1,26 @@
 import com.rabbitmq.client.{CancelCallback, Channel, Connection, ConnectionFactory, DeliverCallback}
 import io.github.cdimascio.dotenv.Dotenv
+import upickle.default.*
 
 import java.nio.charset.StandardCharsets
+import java.util.Properties
 import java.util.logging.Logger
+import javax.mail.internet.{InternetAddress, MimeMessage}
+import javax.mail.{Message, Session, Transport}
 import scala.util.Try
+
+final case class EmailMessage(to: String, subject: String, body: String) derives ReadWriter
+
+final case class SmtpConfig(host: String, port: Int, from: String)
+
+object SmtpConfig:
+  def fromResolver(resolve: String => Option[String]): Either[String, SmtpConfig] =
+    val host = resolve("SMTP_HOST").getOrElse("localhost")
+    val from = resolve("SMTP_FROM").getOrElse("notifications@example.com")
+    Try(resolve("SMTP_PORT").getOrElse("1025").toInt)
+      .toEither
+      .left.map(_ => "SMTP_PORT must be a valid integer")
+      .map(port => SmtpConfig(host, port, from))
 
 final case class AppConfig(
     host: String,
@@ -61,13 +78,29 @@ object Main:
     val dotenv = Dotenv.configure().ignoreIfMalformed().ignoreIfMissing().load()
     val resolve = (key: String) => Option(System.getenv(key)).orElse(Option(dotenv.get(key)))
 
-    AppConfig.fromResolver(resolve) match
-      case Left(error) =>
-        logger.severe(s"Invalid configuration: $error")
-      case Right(config) =>
-        startConsumer(config)
+    (AppConfig.fromResolver(resolve), SmtpConfig.fromResolver(resolve)) match
+      case (Right(appConfig), Right(smtpConfig)) =>
+        startConsumer(appConfig, smtpConfig)
+      case (Left(err), _) =>
+        logger.severe(s"Invalid RabbitMQ configuration: $err")
+      case (_, Left(err)) =>
+        logger.severe(s"Invalid SMTP configuration: $err")
 
-  private def startConsumer(config: AppConfig): Unit =
+  private def sendEmail(smtpConfig: SmtpConfig, msg: EmailMessage): Try[Unit] =
+    Try {
+      val props = Properties()
+      props.put("mail.smtp.host", smtpConfig.host)
+      props.put("mail.smtp.port", smtpConfig.port.toString)
+      val session = Session.getInstance(props)
+      val message = MimeMessage(session)
+      message.setFrom(InternetAddress(smtpConfig.from))
+      message.setRecipients(Message.RecipientType.TO, msg.to)
+      message.setSubject(msg.subject, "UTF-8")
+      message.setText(msg.body, "UTF-8")
+      Transport.send(message)
+    }
+
+  private def startConsumer(config: AppConfig, smtpConfig: SmtpConfig): Unit =
     logger.info(
       s"Connecting to RabbitMQ host=${config.host}:${config.port}, vhost=${config.virtualHost}, exchange=${config.exchange}, queue=${config.queue}, bindingKey=${config.bindingKey}"
     )
@@ -87,9 +120,18 @@ object Main:
     channel.queueBind(config.queue, config.exchange, config.bindingKey)
 
     val deliverCallback: DeliverCallback = (_, delivery) =>
-      val body = String(delivery.getBody, StandardCharsets.UTF_8)
+      val raw = String(delivery.getBody, StandardCharsets.UTF_8)
       val routingKey = delivery.getEnvelope.getRoutingKey
-      logger.info(s"Received message routingKey=$routingKey payload=$body")
+      Try(read[EmailMessage](raw)) match
+        case scala.util.Success(msg) =>
+          logger.info(s"Received message routingKey=$routingKey to=${msg.to} subject=${msg.subject}")
+          sendEmail(smtpConfig, msg) match
+            case scala.util.Success(_) =>
+              logger.info(s"Email sent to=${msg.to} subject=${msg.subject}")
+            case scala.util.Failure(err) =>
+              logger.severe(s"Failed to send email to=${msg.to} error=${err.getMessage}")
+        case scala.util.Failure(err) =>
+          logger.warning(s"Failed to parse message routingKey=$routingKey error=${err.getMessage} raw=$raw")
 
     val cancelCallback: CancelCallback = _ =>
       logger.warning("Consumer cancelled by broker")
