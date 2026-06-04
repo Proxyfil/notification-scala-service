@@ -5,6 +5,7 @@ import upickle.default.*
 import java.nio.charset.StandardCharsets
 import java.util.Properties
 import java.util.concurrent.CountDownLatch
+import java.util.{HashMap => JHashMap}
 import java.util.logging.Logger
 import javax.mail.internet.{InternetAddress, MimeMessage}
 import javax.mail.{Message, Session, Transport}
@@ -32,8 +33,7 @@ final case class AppConfig(
     exchange: String,
     queue: String,
     bindingKey: String,
-    durableQueue: Boolean,
-    autoAck: Boolean
+    durableQueue: Boolean
 )
 
 object AppConfig:
@@ -49,7 +49,6 @@ object AppConfig:
     for
       port <- parseInt(resolve("RABBITMQ_PORT").getOrElse("5672"), "RABBITMQ_PORT")
       durableQueue <- parseBoolean(resolve("RABBITMQ_DURABLE_QUEUE").getOrElse("true"), "RABBITMQ_DURABLE_QUEUE")
-      autoAck <- parseBoolean(resolve("RABBITMQ_AUTO_ACK").getOrElse("true"), "RABBITMQ_AUTO_ACK")
     yield AppConfig(
       host = host,
       port = port,
@@ -59,8 +58,7 @@ object AppConfig:
       exchange = exchange,
       queue = queue,
       bindingKey = bindingKey,
-      durableQueue = durableQueue,
-      autoAck = autoAck
+      durableQueue = durableQueue
     )
 
   private def parseInt(value: String, key: String): Either[String, Int] =
@@ -86,6 +84,15 @@ object Main:
         logger.severe(s"Invalid RabbitMQ configuration: $err")
       case (_, Left(err)) =>
         logger.severe(s"Invalid SMTP configuration: $err")
+
+  private def validateMessage(msg: EmailMessage): Either[String, EmailMessage] =
+    if msg.to.isBlank then Left("'to' field is empty")
+    else if msg.subject.isBlank then Left("'subject' field is empty")
+    else if msg.body.isBlank then Left("'body' field is empty")
+    else Try(InternetAddress(msg.to).validate())
+      .toEither
+      .left.map(_ => s"'to' is not a valid email address: ${msg.to}")
+      .map(_ => msg)
 
   private def sendEmail(smtpConfig: SmtpConfig, msg: EmailMessage): Try[Unit] =
     Try {
@@ -116,28 +123,43 @@ object Main:
     val connection: Connection = factory.newConnection("notification-service-consumer")
     val channel: Channel = connection.createChannel()
 
+    val dlxName = s"${config.exchange}.dlx"
+    val dlqName = s"${config.queue}.dlq"
+
+    channel.exchangeDeclare(dlxName, "fanout", true)
+    channel.queueDeclare(dlqName, true, false, false, null)
+    channel.queueBind(dlqName, dlxName, "")
+
+    val queueArgs = JHashMap[String, AnyRef]()
+    queueArgs.put("x-dead-letter-exchange", dlxName)
+
     channel.exchangeDeclare(config.exchange, "topic", true)
-    channel.queueDeclare(config.queue, config.durableQueue, false, false, null)
+    channel.queueDeclare(config.queue, config.durableQueue, false, false, queueArgs)
     channel.queueBind(config.queue, config.exchange, config.bindingKey)
 
     val deliverCallback: DeliverCallback = (_, delivery) =>
+      val tag = delivery.getEnvelope.getDeliveryTag
       val raw = String(delivery.getBody, StandardCharsets.UTF_8)
       val routingKey = delivery.getEnvelope.getRoutingKey
-      Try(read[EmailMessage](raw)) match
-        case scala.util.Success(msg) =>
+
+      (Try(read[EmailMessage](raw)).toEither.left.map(_.getMessage) flatMap validateMessage) match
+        case Left(err) =>
+          logger.warning(s"Invalid message routingKey=$routingKey error=$err raw=$raw")
+          channel.basicNack(tag, false, false)
+        case Right(msg) =>
           logger.info(s"Received message routingKey=$routingKey to=${msg.to} subject=${msg.subject}")
           sendEmail(smtpConfig, msg) match
             case scala.util.Success(_) =>
               logger.info(s"Email sent to=${msg.to} subject=${msg.subject}")
+              channel.basicAck(tag, false)
             case scala.util.Failure(err) =>
               logger.severe(s"Failed to send email to=${msg.to} error=${err.getMessage}")
-        case scala.util.Failure(err) =>
-          logger.warning(s"Failed to parse message routingKey=$routingKey error=${err.getMessage} raw=$raw")
+              channel.basicNack(tag, false, false)
 
     val cancelCallback: CancelCallback = _ =>
       logger.warning("Consumer cancelled by broker")
 
-    channel.basicConsume(config.queue, config.autoAck, deliverCallback, cancelCallback)
+    channel.basicConsume(config.queue, false, deliverCallback, cancelCallback)
 
     logger.info("Consumer started. Waiting for messages...")
 

@@ -16,8 +16,7 @@ class MySuite extends munit.FunSuite {
           exchange = "notifications",
           queue = "notification-service",
           bindingKey = "notification.*",
-          durableQueue = true,
-          autoAck = true
+          durableQueue = true
         )
       )
     )
