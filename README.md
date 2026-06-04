@@ -1,6 +1,6 @@
 ## Notification service (RabbitMQ consumer)
 
-This service connects to RabbitMQ, declares a topic exchange and queue, binds the queue with `notification.*`, then logs all received messages.
+This service connects to RabbitMQ, declares a topic exchange and queue, binds the queue with `notification.*`, consumes messages and sends emails via SMTP.
 
 ### Configuration
 
@@ -21,7 +21,6 @@ Copy `.env.example` to `.env` and adjust values.
 - `RABBITMQ_QUEUE` (default: `notification-service`)
 - `RABBITMQ_BINDING_KEY` (default: `notification.*`)
 - `RABBITMQ_DURABLE_QUEUE` (default: `true`)
-- `RABBITMQ_AUTO_ACK` (default: `true`)
 
 ### SMTP environment variables
 
@@ -51,7 +50,7 @@ Les messages doivent être du JSON avec les champs suivants :
 }
 ```
 
-Les messages mal formés sont loggés en warning et ignorés.
+Les messages invalides (JSON malformé, champs vides, adresse email incorrecte) sont rejetés et routés automatiquement vers la Dead Letter Queue `notification-service.dlq`.
 
 ### Envoyer un message test
 
@@ -71,3 +70,17 @@ curl -u guest:guest -X POST http://localhost:15672/api/exchanges/%2F/notificatio
 ```
 
 L'email apparaît ensuite dans Mailpit : `http://localhost:8025`
+
+### Dead Letter Queue
+
+Les messages rejetés sont consultables dans le management RabbitMQ sous la queue `notification-service.dlq`.
+
+Un message est envoyé en DLQ dans les cas suivants :
+- JSON invalide
+- Champ `to`, `subject` ou `body` vide
+- Adresse email `to` invalide
+- Erreur d'envoi SMTP
+
+### Lifecycle
+
+Le service bloque sur un `CountDownLatch` après le démarrage du consumer. À l'arrêt (SIGTERM / Ctrl+C), le shutdown hook ferme proprement le channel et la connexion RabbitMQ avant de libérer le verrou.
