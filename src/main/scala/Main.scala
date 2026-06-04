@@ -4,6 +4,7 @@ import upickle.default.*
 
 import java.nio.charset.StandardCharsets
 import java.util.Properties
+import java.util.concurrent.CountDownLatch
 import java.util.logging.Logger
 import javax.mail.internet.{InternetAddress, MimeMessage}
 import javax.mail.{Message, Session, Transport}
@@ -140,10 +141,13 @@ object Main:
 
     logger.info("Consumer started. Waiting for messages...")
 
+    val latch = CountDownLatch(1)
+
     Runtime.getRuntime.addShutdownHook(Thread(() =>
       logger.info("Shutting down RabbitMQ consumer...")
       if channel.isOpen then channel.close()
       if connection.isOpen then connection.close()
+      latch.countDown()
     ))
 
-    while true do Thread.sleep(60000)
+    latch.await()
